@@ -7,9 +7,11 @@ const { logSuccess, logWarning, logInfo, logSubsectionHeader } = require("./logg
 
 /**
  * Installs PMD and ESLint with required plugins
+ * @param {Object} [options]
+ * @param {string} [options.pmdVersion] - PMD release to install (default 7.0.0)
  */
-async function installTools() {
-  await installPMD()
+async function installTools(options = {}) {
+  await installPMD(options.pmdVersion)
 
   // Add visual separation between tools
   core.info("\n")
@@ -22,11 +24,11 @@ async function installTools() {
 
 /**
  * Installs PMD
+ * @param {string} [pmdVersion] - PMD release to install (validated in config.js)
  */
-async function installPMD() {
+async function installPMD(pmdVersion = "7.0.0") {
   logSubsectionHeader("Installing PMD")
 
-  const pmdVersion = "7.0.0"
   const pmdUrl = `https://github.com/pmd/pmd/releases/download/pmd_releases%2F${pmdVersion}/pmd-dist-${pmdVersion}-bin.zip`
 
   logInfo(`Downloading PMD ${pmdVersion}...`)

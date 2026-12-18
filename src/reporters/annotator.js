@@ -7,8 +7,9 @@ const { logSuccess, logWarning, logInfo, logError } = require("../utils/logger")
  * @param {string} token - GitHub token
  * @param {Array} violations - Violations to report
  * @param {string} checkName - Name of the check run
+ * @param {Array<string>} [nonBlockingSeverities] - Severities that never fail the check (shown as notices)
  */
-async function createAnnotations(token, violations, checkName) {
+async function createAnnotations(token, violations, checkName, nonBlockingSeverities = []) {
   logInfo(`Creating annotations for ${violations.length} violations`)
 
   // Create inline annotations using GitHub's workflow commands
@@ -21,9 +22,13 @@ async function createAnnotations(token, violations, checkName) {
       } else if (violation.severity === "info") {
         annotationLevel = "notice"
       }
+      const advisory = nonBlockingSeverities.includes(violation.severity)
+      if (advisory) {
+        annotationLevel = "notice"
+      }
 
       // Format the message with documentation URL if available
-      let message = `${violation.rule || "Unknown rule"}`
+      let message = `${advisory ? "[advisory] " : ""}${violation.rule || "Unknown rule"}`
 
       // Add ruleset for PMD
       if (violation.engine === "pmd" && violation.ruleset) {
@@ -126,6 +131,7 @@ async function createPRComment(
   newFileViolations,
   modifiedFileViolations,
   checkName = "Code Quality Scan", // Fixed to match action.yml default
+  nonBlockingSeverities = [],
 ) {
   logInfo(`Creating PR comment for ${violations.length} violations`)
 
@@ -149,13 +155,18 @@ async function createPRComment(
   const totalViolations = violations.length
   const criticalViolations = violations.filter((v) => v.severity === "critical" || v.severity === "high").length
   const mediumViolations = violations.filter((v) => v.severity === "medium").length
-  const actionRequired = newFileViolations.length > 0 || modifiedFileViolations.length > 0
+  const isBlocking = (v) => !nonBlockingSeverities.includes(v.severity)
+  const advisoryViolations = violations.filter((v) => !isBlocking(v)).length
+  const actionRequired = newFileViolations.some(isBlocking) || modifiedFileViolations.some(isBlocking)
 
   commentBody += "### 📊 Summary\n\n"
   commentBody += `- **Total violations:** ${totalViolations}\n`
   commentBody += `- **Critical/High violations:** ${criticalViolations}\n`
   commentBody += `- **Medium violations:** ${mediumViolations}\n`
   commentBody += `- **Low/Info violations:** ${totalViolations - criticalViolations - mediumViolations}\n`
+  if (nonBlockingSeverities.length > 0) {
+    commentBody += `- **Advisory (${nonBlockingSeverities.join("/")}, never fail the check):** ${advisoryViolations}\n`
+  }
   commentBody += `- **Action required:** ${actionRequired ? "🚨 **YES**" : "✅ **NO**"}\n\n`
 
   // Add summary information
@@ -200,7 +211,8 @@ async function createPRComment(
 
       const docLink = v.doc_url && v.doc_url.trim() !== "" ? `[View](${v.doc_url})` : ""
 
-      commentBody += `| ${v.line || "N/A"} | ${message} | ${ruleInfo} | ${v.severity || "medium"} | ${docLink} |\n`
+      const severity = `${v.severity || "medium"}${isBlocking(v) ? "" : " (advisory)"}`
+      commentBody += `| ${v.line || "N/A"} | ${message} | ${ruleInfo} | ${severity} | ${docLink} |\n`
     })
 
     commentBody += "\n"
@@ -210,6 +222,9 @@ async function createPRComment(
   commentBody += "\n### Quality Check Rules\n\n"
   commentBody += "- **A (Added files)**: Must have zero violations to pass\n"
   commentBody += "- **M (Modified files)**: Limited tolerance for existing issues\n"
+  if (nonBlockingSeverities.length > 0) {
+    commentBody += `- **Advisory (${nonBlockingSeverities.join("/")})**: Reported only, never fail the check\n`
+  }
   commentBody += "\nPlease fix these issues before merging this PR."
 
   try {

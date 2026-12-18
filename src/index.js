@@ -34,7 +34,7 @@ async function run() {
 
     // Install required tools (PMD, ESLint)
     logSectionHeader("Installing Required Tools")
-    await installer.installTools()
+    await installer.installTools({ pmdVersion: config.pmdVersion })
 
     // Initialize scan and get files to scan
     const scanConfig = await initializeScan(config)
@@ -54,7 +54,12 @@ async function run() {
     if (config.outputFormats.includes("github")) {
       if (violationsObj.allViolations.length > 0) {
         logInfo(`Creating GitHub annotations for ${violationsObj.allViolations.length} violations...`)
-        await createAnnotations(config.token, violationsObj.allViolations, config.checkName)
+        await createAnnotations(
+          config.token,
+          violationsObj.allViolations,
+          config.checkName,
+          config.nonBlockingSeverities,
+        )
 
         if (config.isPullRequest) {
           logInfo("Creating PR comment with violations summary...")
@@ -64,6 +69,7 @@ async function run() {
             violationsObj.newFileViolations,
             violationsObj.modifiedFileViolations,
             config.checkName, // Pass the check name to the PR comment
+            config.nonBlockingSeverities,
           )
         }
       }

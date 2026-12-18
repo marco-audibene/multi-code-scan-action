@@ -1,5 +1,4 @@
 const fs = require("fs").promises
-const path = require("path")
 const { getChangedFiles, getAllFiles } = require("./utils/files")
 const { runAnalysis } = require("./analyzers/analyzer")
 const { compareWithBaseline } = require("./utils/baseline")
@@ -34,6 +33,14 @@ async function initializeScan(config) {
   logInfo(`Strict rules for new files: ${config.strictNewFiles ? "Yes" : "No"}`)
   logInfo(`Max violations for modified files: ${config.maxViolationsForModifiedFiles}`)
   logInfo(`Max critical violations for modified files: ${config.maxCriticalViolationsForModifiedFiles}`)
+  logInfo(
+    `Non-blocking (advisory) severities: ${
+      config.nonBlockingSeverities && config.nonBlockingSeverities.length > 0
+        ? config.nonBlockingSeverities.join(", ")
+        : "None"
+    }`,
+  )
+  logInfo(`PMD version: ${config.pmdVersion || "7.0.0"}`)
 
   // Determine which files to scan - changed to use subsection header
   logSubsectionHeader("Collecting Files to Scan")
@@ -121,7 +128,15 @@ async function createOutputDirectory() {
  * @returns {Object} - Results summary
  */
 function evaluateResults(violationsObj, config) {
-  const { allViolations, newFileViolations, modifiedFileViolations } = violationsObj
+  const nonBlockingSeverities = config.nonBlockingSeverities || []
+  const isBlocking = (v) => !nonBlockingSeverities.includes(v.severity)
+
+  // Everything is reported, but advisory (non-blocking) severities never count towards any threshold
+  const reportedViolations = violationsObj.allViolations
+  const nonBlockingCount = reportedViolations.filter((v) => !isBlocking(v)).length
+  const allViolations = reportedViolations.filter(isBlocking)
+  const newFileViolations = violationsObj.newFileViolations.filter(isBlocking)
+  const modifiedFileViolations = violationsObj.modifiedFileViolations.filter(isBlocking)
 
   // Count violations by severity
   const criticalViolations = allViolations.filter((v) => v.severity === "critical" || v.severity === "high").length
@@ -138,7 +153,14 @@ function evaluateResults(violationsObj, config) {
   ).length
 
   logSectionHeader("Results Summary")
-  logInfo(`Total violations: ${allViolations.length}`)
+  logInfo(`Total violations: ${reportedViolations.length}`)
+  if (nonBlockingSeverities.length > 0) {
+    logInfo(
+      `Non-blocking (advisory) violations: ${nonBlockingCount} ` +
+        `(severities: ${nonBlockingSeverities.join(", ")}; reported, never fail the check)`,
+    )
+    logInfo(`Blocking violations: ${allViolations.length}`)
+  }
   logInfo(`Critical/high violations: ${criticalViolations}`)
   logInfo(`Medium violations: ${mediumViolations}`)
   logInfo(`Low/info violations: ${allViolations.length - criticalViolations - mediumViolations}`)
@@ -148,7 +170,8 @@ function evaluateResults(violationsObj, config) {
   logInfo(`Modified file critical/high violations: ${modifiedFileCriticalViolations}`)
 
   // Set output variables
-  setOutput("total-violations", allViolations.length)
+  setOutput("total-violations", reportedViolations.length)
+  setOutput("non-blocking-violations", nonBlockingCount)
   setOutput("critical-violations", criticalViolations)
   setOutput("medium-violations", mediumViolations)
   setOutput("new-file-violations", newFileViolations.length)
@@ -204,7 +227,7 @@ function evaluateResults(violationsObj, config) {
   // Set violations as JSON output
   try {
     // Convert violations to JSON string
-    const violationsJson = JSON.stringify(allViolations)
+    const violationsJson = JSON.stringify(reportedViolations)
     setOutput("violations", violationsJson)
     logInfo("Violations data set as output")
   } catch (error) {
@@ -215,14 +238,16 @@ function evaluateResults(violationsObj, config) {
     const errorMessage = `Quality issues found:\n${failureReasons.join("\n")}`
     logError(errorMessage)
     setFailed(errorMessage)
-  } else if (allViolations.length > 0) {
-    logWarning(`Found ${allViolations.length} code quality violations.`)
+  } else if (reportedViolations.length > 0) {
+    logWarning(`Found ${reportedViolations.length} code quality violations.`)
   } else {
     logSuccess("No violations found. Great job!")
   }
 
   return {
-    totalViolations: allViolations.length,
+    totalViolations: reportedViolations.length,
+    blockingViolations: allViolations.length,
+    nonBlockingViolations: nonBlockingCount,
     criticalViolations,
     mediumViolations,
     lowViolations: allViolations.length - criticalViolations - mediumViolations,
