@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="Advisory self-test (priority 4)"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+    <description>Fires exactly once on every top-level Apex class. Used by advisory-self-test.yml.</description>
+    <rule name="SelfTestTopLevelClassPriority4" language="apex" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule"
+          message="Self-test finding at priority 4">
+        <description>Self-test rule: one finding per top-level class.</description>
+        <priority>4</priority>
+        <properties>
+            <property name="xpath">
+                <value><![CDATA[ //UserClass[not(ancestor::UserClass)] ]]></value>
+            </property>
+        </properties>
+    </rule>
+</ruleset>

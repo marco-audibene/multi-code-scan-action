@@ -64,10 +64,22 @@ inputs:
     description: 'Whether to install TypeScript-specific ESLint plugins'
     required: false
     default: 'false'
+  nonBlockingSeverities:
+    description: >-
+      Comma-separated severities that are reported (annotations, PR comment, reports) but never fail the check,
+      e.g. "low,info" (= PMD priority 4 and 5). Empty (default) = every severity can fail the check.
+    required: false
+    default: ''
+  pmdVersion:
+    description: 'PMD release to install, e.g. 7.0.0 or 7.28.0'
+    required: false
+    default: '7.0.0'
 
 outputs:
   total-violations:
     description: 'Total number of violations found'
+  non-blocking-violations:
+    description: 'Number of violations with a non-blocking (advisory) severity'
   critical-violations:
     description: 'Number of critical/high violations found'
   medium-violations:

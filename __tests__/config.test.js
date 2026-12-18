@@ -1,10 +1,15 @@
 const core = require("@actions/core")
 const github = require("@actions/github")
-const { loadConfig } = require("../src/config")
+const { loadConfig, parseNonBlockingSeverities, parsePmdVersion } = require("../src/config")
 
 // Mock @actions/core
 jest.mock("@actions/core", () => ({
   getInput: jest.fn(),
+}))
+
+// Mock the logger (warnings for ignored severities)
+jest.mock("../src/utils/logger", () => ({
+  logWarning: jest.fn(),
 }))
 
 // Mock @actions/github
@@ -81,6 +86,8 @@ describe("config", () => {
         strictNewFiles: true,
         maxViolationsForModifiedFiles: 10,
         maxCriticalViolationsForModifiedFiles: 0,
+        nonBlockingSeverities: [],
+        pmdVersion: "7.0.0",
       })
 
       // Verify core.getInput was called for each input
@@ -146,6 +153,50 @@ describe("config", () => {
 
       // Expect loadConfig to throw an error
       expect(() => loadConfig()).toThrow("Failed to load configuration")
+    })
+  })
+  describe("nonBlockingSeverities and pmdVersion", () => {
+    const baseInputs = {
+      "github-token": "mock-token",
+      sourcePath: "src/",
+      "file-types-config": "[]",
+      outputFormats: "github",
+    }
+    const withInputs = (extra) =>
+      core.getInput.mockImplementation((name) => ({ ...baseInputs, ...extra })[name] || "")
+
+    it("parses a comma-separated severity list (trim, lower-case, no duplicates)", () => {
+      withInputs({ nonBlockingSeverities: " Low, info ,low" })
+      expect(loadConfig().nonBlockingSeverities).toEqual(["low", "info"])
+    })
+
+    it("ignores unknown severities", () => {
+      withInputs({ nonBlockingSeverities: "low,warning" })
+      expect(loadConfig().nonBlockingSeverities).toEqual(["low"])
+    })
+
+    it("defaults to no advisory severities and PMD 7.0.0", () => {
+      withInputs({})
+      const config = loadConfig()
+      expect(config.nonBlockingSeverities).toEqual([])
+      expect(config.pmdVersion).toBe("7.0.0")
+    })
+
+    it("accepts a PMD release number", () => {
+      withInputs({ pmdVersion: "7.28.0" })
+      expect(loadConfig().pmdVersion).toBe("7.28.0")
+      expect(parsePmdVersion("7.0.0-rc4")).toBe("7.0.0-rc4")
+    })
+
+    it("rejects a PMD version that is not a plain release number", () => {
+      withInputs({ pmdVersion: "7.28.0/../../evil" })
+      expect(() => loadConfig()).toThrow("Invalid pmdVersion")
+      expect(() => parsePmdVersion("latest")).toThrow("Invalid pmdVersion")
+    })
+
+    it("exposes the severity parser", () => {
+      expect(parseNonBlockingSeverities("")).toEqual([])
+      expect(parseNonBlockingSeverities("MEDIUM")).toEqual(["medium"])
     })
   })
 })

@@ -2,6 +2,43 @@ const core = require("@actions/core")
 const github = require("@actions/github")
 const { logWarning } = require("./utils/logger")
 
+const SEVERITIES = ["critical", "high", "medium", "low", "info"]
+const DEFAULT_PMD_VERSION = "7.0.0"
+// Plain release numbers only (e.g. 7.0.0, 7.28.0, 7.0.0-rc4): the value is put into a download URL
+const PMD_VERSION_PATTERN = /^\d+\.\d+\.\d+(-rc\d+)?$/
+
+/**
+ * Parses the nonBlockingSeverities input ("low,info") into a list of known severities
+ * @param {string} value - Raw input value
+ * @returns {Array<string>} Known severities, lower-case, no duplicates
+ */
+function parseNonBlockingSeverities(value) {
+  const result = []
+  for (const raw of (value || "").split(",")) {
+    const severity = raw.trim().toLowerCase()
+    if (!severity) continue
+    if (!SEVERITIES.includes(severity)) {
+      logWarning(`Ignoring unknown severity "${raw.trim()}" in nonBlockingSeverities (allowed: ${SEVERITIES.join(", ")})`)
+      continue
+    }
+    if (!result.includes(severity)) result.push(severity)
+  }
+  return result
+}
+
+/**
+ * Validates the pmdVersion input
+ * @param {string} value - Raw input value
+ * @returns {string} PMD version to install
+ */
+function parsePmdVersion(value) {
+  const version = (value || "").trim() || DEFAULT_PMD_VERSION
+  if (!PMD_VERSION_PATTERN.test(version)) {
+    throw new Error(`Invalid pmdVersion "${version}" (expected a release number like 7.0.0 or 7.28.0)`)
+  }
+  return version
+}
+
 /**
  * Loads and parses all configuration from GitHub Action inputs
  * @returns {Object} Configuration object with all parsed inputs
@@ -32,6 +69,10 @@ function loadConfig() {
     const maxCriticalViolationsForModifiedFiles =
       Number.parseInt(core.getInput("maxCriticalViolationsForModifiedFiles"), 10) || 0
 
+    // Severities that are reported but never fail the check (advisory), and the PMD version to install
+    const nonBlockingSeverities = parseNonBlockingSeverities(core.getInput("nonBlockingSeverities"))
+    const pmdVersion = parsePmdVersion(core.getInput("pmdVersion"))
+
     // Determine if we're in a pull request
     const isPullRequest =
       github.context.eventName === "pull_request" || github.context.eventName === "pull_request_target"
@@ -53,6 +94,8 @@ function loadConfig() {
       strictNewFiles,
       maxViolationsForModifiedFiles,
       maxCriticalViolationsForModifiedFiles,
+      nonBlockingSeverities,
+      pmdVersion,
     }
   } catch (error) {
     throw new Error(`Failed to load configuration: ${error.message}`)
@@ -61,4 +104,8 @@ function loadConfig() {
 
 module.exports = {
   loadConfig,
+  parseNonBlockingSeverities,
+  parsePmdVersion,
+  SEVERITIES,
+  DEFAULT_PMD_VERSION,
 }

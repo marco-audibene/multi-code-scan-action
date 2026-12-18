@@ -35728,6 +35728,14 @@ async function initializeScan(config) {
   logInfo(`Strict rules for new files: ${config.strictNewFiles ? "Yes" : "No"}`)
   logInfo(`Max violations for modified files: ${config.maxViolationsForModifiedFiles}`)
   logInfo(`Max critical violations for modified files: ${config.maxCriticalViolationsForModifiedFiles}`)
+  logInfo(
+    `Non-blocking (advisory) severities: ${
+      config.nonBlockingSeverities && config.nonBlockingSeverities.length > 0
+        ? config.nonBlockingSeverities.join(", ")
+        : "None"
+    }`,
+  )
+  logInfo(`PMD version: ${config.pmdVersion || "7.0.0"}`)
 
   // Determine which files to scan - changed to use subsection header
   logSubsectionHeader("Collecting Files to Scan")
@@ -35815,7 +35823,15 @@ async function createOutputDirectory() {
  * @returns {Object} - Results summary
  */
 function evaluateResults(violationsObj, config) {
-  const { allViolations, newFileViolations, modifiedFileViolations } = violationsObj
+  const nonBlockingSeverities = config.nonBlockingSeverities || []
+  const isBlocking = (v) => !nonBlockingSeverities.includes(v.severity)
+
+  // Everything is reported, but advisory (non-blocking) severities never count towards any threshold
+  const reportedViolations = violationsObj.allViolations
+  const nonBlockingCount = reportedViolations.filter((v) => !isBlocking(v)).length
+  const allViolations = reportedViolations.filter(isBlocking)
+  const newFileViolations = violationsObj.newFileViolations.filter(isBlocking)
+  const modifiedFileViolations = violationsObj.modifiedFileViolations.filter(isBlocking)
 
   // Count violations by severity
   const criticalViolations = allViolations.filter((v) => v.severity === "critical" || v.severity === "high").length
@@ -35832,7 +35848,14 @@ function evaluateResults(violationsObj, config) {
   ).length
 
   logSectionHeader("Results Summary")
-  logInfo(`Total violations: ${allViolations.length}`)
+  logInfo(`Total violations: ${reportedViolations.length}`)
+  if (nonBlockingSeverities.length > 0) {
+    logInfo(
+      `Non-blocking (advisory) violations: ${nonBlockingCount} ` +
+        `(severities: ${nonBlockingSeverities.join(", ")}; reported, never fail the check)`,
+    )
+    logInfo(`Blocking violations: ${allViolations.length}`)
+  }
   logInfo(`Critical/high violations: ${criticalViolations}`)
   logInfo(`Medium violations: ${mediumViolations}`)
   logInfo(`Low/info violations: ${allViolations.length - criticalViolations - mediumViolations}`)
@@ -35842,7 +35865,8 @@ function evaluateResults(violationsObj, config) {
   logInfo(`Modified file critical/high violations: ${modifiedFileCriticalViolations}`)
 
   // Set output variables
-  setOutput("total-violations", allViolations.length)
+  setOutput("total-violations", reportedViolations.length)
+  setOutput("non-blocking-violations", nonBlockingCount)
   setOutput("critical-violations", criticalViolations)
   setOutput("medium-violations", mediumViolations)
   setOutput("new-file-violations", newFileViolations.length)
@@ -35898,7 +35922,7 @@ function evaluateResults(violationsObj, config) {
   // Set violations as JSON output
   try {
     // Convert violations to JSON string
-    const violationsJson = JSON.stringify(allViolations)
+    const violationsJson = JSON.stringify(reportedViolations)
     setOutput("violations", violationsJson)
     logInfo("Violations data set as output")
   } catch (error) {
@@ -35909,14 +35933,16 @@ function evaluateResults(violationsObj, config) {
     const errorMessage = `Quality issues found:\n${failureReasons.join("\n")}`
     logError(errorMessage)
     setFailed(errorMessage)
-  } else if (allViolations.length > 0) {
-    logWarning(`Found ${allViolations.length} code quality violations.`)
+  } else if (reportedViolations.length > 0) {
+    logWarning(`Found ${reportedViolations.length} code quality violations.`)
   } else {
     logSuccess("No violations found. Great job!")
   }
 
   return {
-    totalViolations: allViolations.length,
+    totalViolations: reportedViolations.length,
+    blockingViolations: allViolations.length,
+    nonBlockingViolations: nonBlockingCount,
     criticalViolations,
     mediumViolations,
     lowViolations: allViolations.length - criticalViolations - mediumViolations,
@@ -35943,6 +35969,43 @@ module.exports = {
 const core = __nccwpck_require__(2186)
 const github = __nccwpck_require__(5438)
 const { logWarning } = __nccwpck_require__(532)
+
+const SEVERITIES = ["critical", "high", "medium", "low", "info"]
+const DEFAULT_PMD_VERSION = "7.0.0"
+// Plain release numbers only (e.g. 7.0.0, 7.28.0, 7.0.0-rc4): the value is put into a download URL
+const PMD_VERSION_PATTERN = /^\d+\.\d+\.\d+(-rc\d+)?$/
+
+/**
+ * Parses the nonBlockingSeverities input ("low,info") into a list of known severities
+ * @param {string} value - Raw input value
+ * @returns {Array<string>} Known severities, lower-case, no duplicates
+ */
+function parseNonBlockingSeverities(value) {
+  const result = []
+  for (const raw of (value || "").split(",")) {
+    const severity = raw.trim().toLowerCase()
+    if (!severity) continue
+    if (!SEVERITIES.includes(severity)) {
+      logWarning(`Ignoring unknown severity "${raw.trim()}" in nonBlockingSeverities (allowed: ${SEVERITIES.join(", ")})`)
+      continue
+    }
+    if (!result.includes(severity)) result.push(severity)
+  }
+  return result
+}
+
+/**
+ * Validates the pmdVersion input
+ * @param {string} value - Raw input value
+ * @returns {string} PMD version to install
+ */
+function parsePmdVersion(value) {
+  const version = (value || "").trim() || DEFAULT_PMD_VERSION
+  if (!PMD_VERSION_PATTERN.test(version)) {
+    throw new Error(`Invalid pmdVersion "${version}" (expected a release number like 7.0.0 or 7.28.0)`)
+  }
+  return version
+}
 
 /**
  * Loads and parses all configuration from GitHub Action inputs
@@ -35974,6 +36037,10 @@ function loadConfig() {
     const maxCriticalViolationsForModifiedFiles =
       Number.parseInt(core.getInput("maxCriticalViolationsForModifiedFiles"), 10) || 0
 
+    // Severities that are reported but never fail the check (advisory), and the PMD version to install
+    const nonBlockingSeverities = parseNonBlockingSeverities(core.getInput("nonBlockingSeverities"))
+    const pmdVersion = parsePmdVersion(core.getInput("pmdVersion"))
+
     // Determine if we're in a pull request
     const isPullRequest =
       github.context.eventName === "pull_request" || github.context.eventName === "pull_request_target"
@@ -35995,6 +36062,8 @@ function loadConfig() {
       strictNewFiles,
       maxViolationsForModifiedFiles,
       maxCriticalViolationsForModifiedFiles,
+      nonBlockingSeverities,
+      pmdVersion,
     }
   } catch (error) {
     throw new Error(`Failed to load configuration: ${error.message}`)
@@ -36003,6 +36072,10 @@ function loadConfig() {
 
 module.exports = {
   loadConfig,
+  parseNonBlockingSeverities,
+  parsePmdVersion,
+  SEVERITIES,
+  DEFAULT_PMD_VERSION,
 }
 
 
@@ -36020,8 +36093,9 @@ const { logSuccess, logWarning, logInfo, logError } = __nccwpck_require__(532)
  * @param {string} token - GitHub token
  * @param {Array} violations - Violations to report
  * @param {string} checkName - Name of the check run
+ * @param {Array<string>} [nonBlockingSeverities] - Severities that never fail the check (shown as notices)
  */
-async function createAnnotations(token, violations, checkName) {
+async function createAnnotations(token, violations, checkName, nonBlockingSeverities = []) {
   logInfo(`Creating annotations for ${violations.length} violations`)
 
   // Create inline annotations using GitHub's workflow commands
@@ -36034,9 +36108,13 @@ async function createAnnotations(token, violations, checkName) {
       } else if (violation.severity === "info") {
         annotationLevel = "notice"
       }
+      const advisory = nonBlockingSeverities.includes(violation.severity)
+      if (advisory) {
+        annotationLevel = "notice"
+      }
 
       // Format the message with documentation URL if available
-      let message = `${violation.rule || "Unknown rule"}`
+      let message = `${advisory ? "[advisory] " : ""}${violation.rule || "Unknown rule"}`
 
       // Add ruleset for PMD
       if (violation.engine === "pmd" && violation.ruleset) {
@@ -36139,6 +36217,7 @@ async function createPRComment(
   newFileViolations,
   modifiedFileViolations,
   checkName = "Code Quality Scan", // Fixed to match action.yml default
+  nonBlockingSeverities = [],
 ) {
   logInfo(`Creating PR comment for ${violations.length} violations`)
 
@@ -36162,13 +36241,18 @@ async function createPRComment(
   const totalViolations = violations.length
   const criticalViolations = violations.filter((v) => v.severity === "critical" || v.severity === "high").length
   const mediumViolations = violations.filter((v) => v.severity === "medium").length
-  const actionRequired = newFileViolations.length > 0 || modifiedFileViolations.length > 0
+  const isBlocking = (v) => !nonBlockingSeverities.includes(v.severity)
+  const advisoryViolations = violations.filter((v) => !isBlocking(v)).length
+  const actionRequired = newFileViolations.some(isBlocking) || modifiedFileViolations.some(isBlocking)
 
   commentBody += "### 📊 Summary\n\n"
   commentBody += `- **Total violations:** ${totalViolations}\n`
   commentBody += `- **Critical/High violations:** ${criticalViolations}\n`
   commentBody += `- **Medium violations:** ${mediumViolations}\n`
   commentBody += `- **Low/Info violations:** ${totalViolations - criticalViolations - mediumViolations}\n`
+  if (nonBlockingSeverities.length > 0) {
+    commentBody += `- **Advisory (${nonBlockingSeverities.join("/")}, never fail the check):** ${advisoryViolations}\n`
+  }
   commentBody += `- **Action required:** ${actionRequired ? "🚨 **YES**" : "✅ **NO**"}\n\n`
 
   // Add summary information
@@ -36213,7 +36297,8 @@ async function createPRComment(
 
       const docLink = v.doc_url && v.doc_url.trim() !== "" ? `[View](${v.doc_url})` : ""
 
-      commentBody += `| ${v.line || "N/A"} | ${message} | ${ruleInfo} | ${v.severity || "medium"} | ${docLink} |\n`
+      const severity = `${v.severity || "medium"}${isBlocking(v) ? "" : " (advisory)"}`
+      commentBody += `| ${v.line || "N/A"} | ${message} | ${ruleInfo} | ${severity} | ${docLink} |\n`
     })
 
     commentBody += "\n"
@@ -36223,6 +36308,9 @@ async function createPRComment(
   commentBody += "\n### Quality Check Rules\n\n"
   commentBody += "- **A (Added files)**: Must have zero violations to pass\n"
   commentBody += "- **M (Modified files)**: Limited tolerance for existing issues\n"
+  if (nonBlockingSeverities.length > 0) {
+    commentBody += `- **Advisory (${nonBlockingSeverities.join("/")})**: Reported only, never fail the check\n`
+  }
   commentBody += "\nPlease fix these issues before merging this PR."
 
   try {
@@ -37134,9 +37222,11 @@ const { logSuccess, logWarning, logInfo, logSubsectionHeader } = __nccwpck_requi
 
 /**
  * Installs PMD and ESLint with required plugins
+ * @param {Object} [options]
+ * @param {string} [options.pmdVersion] - PMD release to install (default 7.0.0)
  */
-async function installTools() {
-  await installPMD()
+async function installTools(options = {}) {
+  await installPMD(options.pmdVersion)
 
   // Add visual separation between tools
   core.info("\n")
@@ -37149,11 +37239,11 @@ async function installTools() {
 
 /**
  * Installs PMD
+ * @param {string} [pmdVersion] - PMD release to install (validated in config.js)
  */
-async function installPMD() {
+async function installPMD(pmdVersion = "7.0.0") {
   logSubsectionHeader("Installing PMD")
 
-  const pmdVersion = "7.0.0"
   const pmdUrl = `https://github.com/pmd/pmd/releases/download/pmd_releases%2F${pmdVersion}/pmd-dist-${pmdVersion}-bin.zip`
 
   logInfo(`Downloading PMD ${pmdVersion}...`)
@@ -39578,7 +39668,7 @@ async function run() {
 
     // Install required tools (PMD, ESLint)
     logSectionHeader("Installing Required Tools")
-    await installer.installTools()
+    await installer.installTools({ pmdVersion: config.pmdVersion })
 
     // Initialize scan and get files to scan
     const scanConfig = await initializeScan(config)
@@ -39598,7 +39688,12 @@ async function run() {
     if (config.outputFormats.includes("github")) {
       if (violationsObj.allViolations.length > 0) {
         logInfo(`Creating GitHub annotations for ${violationsObj.allViolations.length} violations...`)
-        await createAnnotations(config.token, violationsObj.allViolations, config.checkName)
+        await createAnnotations(
+          config.token,
+          violationsObj.allViolations,
+          config.checkName,
+          config.nonBlockingSeverities,
+        )
 
         if (config.isPullRequest) {
           logInfo("Creating PR comment with violations summary...")
@@ -39608,6 +39703,7 @@ async function run() {
             violationsObj.newFileViolations,
             violationsObj.modifiedFileViolations,
             config.checkName, // Pass the check name to the PR comment
+            config.nonBlockingSeverities,
           )
         }
       }

@@ -273,12 +273,15 @@ Uses overall violation thresholds without distinguishing between new and modifie
 | `maxViolationsForModifiedFiles` | Maximum number of violations allowed for modified files before failing | No | `0` |
 | `maxCriticalViolationsForModifiedFiles` | Maximum number of critical/high violations allowed for modified files before failing | No | `0` |
 | `installSalesforcePlugins` | Whether to install Salesforce-specific ESLint plugins | No | `false` |
+| `nonBlockingSeverities` | Comma-separated severities that are reported but never fail the check (e.g. `low,info`). See [Advisory severities](#advisory-non-blocking-severities) | No | `""` |
+| `pmdVersion` | PMD release to install (e.g. `7.0.0`, `7.28.0`). Must be a plain release number | No | `7.0.0` |
 
 ## Outputs
 
 | Name | Description |
 |------|-------------|
 | `total-violations` | Total number of violations found |
+| `non-blocking-violations` | Number of violations with a non-blocking (advisory) severity |
 | `critical-violations` | Number of critical/high violations found |
 | `medium-violations` | Number of medium violations found |
 | `json-report-path` | Path to the JSON report file (if generated) |
@@ -764,6 +767,30 @@ maxMediumViolations: 20                      # More tolerance for quality issues
 maxCriticalViolations: 5                     # Some critical issues allowed
 maxMediumViolations: 100                     # High tolerance for other issues
 </code></pre>
+
+### Advisory (non-blocking) severities
+
+By default every reported violation can fail the check: `strictNewFiles` counts all severities in new files, and
+`maxViolationsForModifiedFiles` counts all severities in modified files. Use `nonBlockingSeverities` to get a
+"warn, don't block" tier:
+
+<pre><code class="language-yaml">nonBlockingSeverities: "low,info"            # PMD priority 4 and 5 = advisory only
+</code></pre>
+
+Violations with these severities are still shown (annotations as notices marked `[advisory]`, PR comment, reports,
+`violations` output), but they are left out of every threshold: strict new files, modified-file limits and the
+overall limits. Empty (the default) keeps the old behaviour.
+
+### Choosing the PMD version
+
+`pmdVersion` selects the PMD release that is downloaded (default `7.0.0`). Newer releases add rules and parse more
+Apex syntax, but they can also report more findings for the same rules, so measure before switching:
+
+<pre><code class="language-yaml">pmdVersion: "7.28.0"
+</code></pre>
+
+A ruleset that references a rule missing from the chosen release fails to load, so keep rulesets and `pmdVersion`
+in step.
 
 ### Differential Enforcement with Severity
 

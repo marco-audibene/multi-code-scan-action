@@ -1,0 +1,108 @@
+# Advisory + PMD version self-test
+#
+# Runs the action from this branch (uses: ./) three times on one fixture class and checks the outcome:
+#   A) priority 4 finding, nonBlockingSeverities "low,info", pmdVersion 7.28.0  -> must PASS, 1 advisory finding
+#   B) same finding, no nonBlockingSeverities                                    -> must FAIL (old behaviour)
+#   C) priority 3 finding, nonBlockingSeverities "low,info"                      -> must FAIL (still blocks)
+# Full scan = every file counts as "modified", so maxViolationsForModifiedFiles 0 makes any blocking finding fail.
+
+name: Advisory Self-Test
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/**'
+      - 'dist/**'
+      - 'action.yml'
+      - 'language-tests/advisory/**'
+      - '.github/workflows/advisory-self-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisory-self-test:
+    name: Advisory and PMD version self-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: "A: priority 4 is advisory (must pass)"
+        id: a
+        continue-on-error: true
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sourcePath: "language-tests/advisory/"
+          scanChangedFilesOnly: false
+          enableScanCache: false
+          outputFormats: "json"
+          strictNewFiles: true
+          maxViolationsForModifiedFiles: 0
+          maxCriticalViolationsForModifiedFiles: 0
+          failOnQualityIssues: true
+          nonBlockingSeverities: "low,info"
+          pmdVersion: "7.28.0"
+          file-types-config: |
+            [{"name": "Classes", "sourcePath": "language-tests/advisory/classes/", "fileExtensions": [".cls"],
+              "analyzer": "pmd", "rulesPaths": ["./language-tests/advisory/rulesets/priority-4.xml"]}]
+
+      - name: Installed PMD version is 7.28.0
+        run: pmd --version | tee /dev/stderr | grep -q "7.28.0"
+
+      - name: "B: no advisory setting (must fail)"
+        id: b
+        continue-on-error: true
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sourcePath: "language-tests/advisory/"
+          scanChangedFilesOnly: false
+          enableScanCache: false
+          outputFormats: "json"
+          maxViolationsForModifiedFiles: 0
+          failOnQualityIssues: true
+          file-types-config: |
+            [{"name": "Classes", "sourcePath": "language-tests/advisory/classes/", "fileExtensions": [".cls"],
+              "analyzer": "pmd", "rulesPaths": ["./language-tests/advisory/rulesets/priority-4.xml"]}]
+
+      - name: "C: priority 3 still blocks (must fail)"
+        id: c
+        continue-on-error: true
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sourcePath: "language-tests/advisory/"
+          scanChangedFilesOnly: false
+          enableScanCache: false
+          outputFormats: "json"
+          maxViolationsForModifiedFiles: 0
+          failOnQualityIssues: true
+          nonBlockingSeverities: "low,info"
+          file-types-config: |
+            [{"name": "Classes", "sourcePath": "language-tests/advisory/classes/", "fileExtensions": [".cls"],
+              "analyzer": "pmd", "rulesPaths": ["./language-tests/advisory/rulesets/priority-3.xml"]}]
+
+      - name: Check outcomes
+        env:
+          A_OUTCOME: ${{ steps.a.outcome }}
+          A_TOTAL: ${{ steps.a.outputs.total-violations }}
+          A_ADVISORY: ${{ steps.a.outputs.non-blocking-violations }}
+          B_OUTCOME: ${{ steps.b.outcome }}
+          C_OUTCOME: ${{ steps.c.outcome }}
+          C_TOTAL: ${{ steps.c.outputs.total-violations }}
+        run: |
+          echo "A: outcome=$A_OUTCOME total=$A_TOTAL advisory=$A_ADVISORY (expect success 1 1)"
+          echo "B: outcome=$B_OUTCOME (expect failure)"
+          echo "C: outcome=$C_OUTCOME total=$C_TOTAL (expect failure 1)"
+          ok=true
+          [ "$A_OUTCOME" = "success" ] || ok=false
+          [ "$A_TOTAL" = "1" ] || ok=false
+          [ "$A_ADVISORY" = "1" ] || ok=false
+          [ "$B_OUTCOME" = "failure" ] || ok=false
+          [ "$C_OUTCOME" = "failure" ] || ok=false
+          [ "$C_TOTAL" = "1" ] || ok=false
+          $ok && echo "Self-test passed" || { echo "::error::Advisory self-test failed"; exit 1; }
