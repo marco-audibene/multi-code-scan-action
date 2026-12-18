@@ -1,5 +1,4 @@
 const fs = require("fs").promises
-const path = require("path")
 const { getChangedFiles, getAllFiles } = require("./utils/files")
 const { runAnalysis } = require("./analyzers/analyzer")
 const { compareWithBaseline } = require("./utils/baseline")

@@ -194,6 +194,21 @@ describe("config", () => {
       expect(() => parsePmdVersion("latest")).toThrow("Invalid pmdVersion")
     })
 
+    it("honours an explicit 0 for the thresholds (was silently turned into 10)", () => {
+      withInputs({ maxViolationsForModifiedFiles: "0", maxMediumViolations: "0" })
+      const config = loadConfig()
+      expect(config.maxViolationsForModifiedFiles).toBe(0)
+      expect(config.maxMediumViolations).toBe(0)
+    })
+
+    it("uses the defaults when thresholds are empty or invalid", () => {
+      withInputs({ maxViolationsForModifiedFiles: "", maxMediumViolations: "abc" })
+      const config = loadConfig()
+      expect(config.maxViolationsForModifiedFiles).toBe(10)
+      expect(config.maxMediumViolations).toBe(10)
+      expect(config.maxCriticalViolations).toBe(0)
+    })
+
     it("exposes the severity parser", () => {
       expect(parseNonBlockingSeverities("")).toEqual([])
       expect(parseNonBlockingSeverities("MEDIUM")).toEqual(["medium"])

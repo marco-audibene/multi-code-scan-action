@@ -8,6 +8,24 @@ const DEFAULT_PMD_VERSION = "7.0.0"
 const PMD_VERSION_PATTERN = /^\d+\.\d+\.\d+(-rc\d+)?$/
 
 /**
+ * Reads a non-negative integer input. Empty = default; an explicit 0 stays 0
+ * (the old `parseInt(x) || default` turned 0 into the default).
+ * @param {string} name - Input name
+ * @param {number} defaultValue - Value used when the input is empty or invalid
+ * @returns {number} Parsed value
+ */
+function parseIntInput(name, defaultValue) {
+  const raw = (core.getInput(name) || "").trim()
+  if (raw === "") return defaultValue
+  const value = Number.parseInt(raw, 10)
+  if (Number.isNaN(value) || value < 0) {
+    logWarning(`Invalid value "${raw}" for ${name}, using ${defaultValue}`)
+    return defaultValue
+  }
+  return value
+}
+
+/**
  * Parses the nonBlockingSeverities input ("low,info") into a list of known severities
  * @param {string} value - Raw input value
  * @returns {Array<string>} Known severities, lower-case, no duplicates
@@ -58,16 +76,15 @@ function loadConfig() {
       .getInput("outputFormats")
       .split(",")
       .map((format) => format.trim())
-    const maxCriticalViolations = Number.parseInt(core.getInput("maxCriticalViolations"), 10) || 0
-    const maxMediumViolations = Number.parseInt(core.getInput("maxMediumViolations"), 10) || 10
+    const maxCriticalViolations = parseIntInput("maxCriticalViolations", 0)
+    const maxMediumViolations = parseIntInput("maxMediumViolations", 10)
     const previousViolationsFile = core.getInput("previousViolationsFile")
     const failOnQualityIssues = core.getInput("failOnQualityIssues") === "true"
 
     // Get new file-specific inputs
     const strictNewFiles = core.getInput("strictNewFiles") === "true"
-    const maxViolationsForModifiedFiles = Number.parseInt(core.getInput("maxViolationsForModifiedFiles"), 10) || 10
-    const maxCriticalViolationsForModifiedFiles =
-      Number.parseInt(core.getInput("maxCriticalViolationsForModifiedFiles"), 10) || 0
+    const maxViolationsForModifiedFiles = parseIntInput("maxViolationsForModifiedFiles", 10)
+    const maxCriticalViolationsForModifiedFiles = parseIntInput("maxCriticalViolationsForModifiedFiles", 0)
 
     // Severities that are reported but never fail the check (advisory), and the PMD version to install
     const nonBlockingSeverities = parseNonBlockingSeverities(core.getInput("nonBlockingSeverities"))
@@ -104,6 +121,7 @@ function loadConfig() {
 
 module.exports = {
   loadConfig,
+  parseIntInput,
   parseNonBlockingSeverities,
   parsePmdVersion,
   SEVERITIES,

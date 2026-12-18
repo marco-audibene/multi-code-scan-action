@@ -270,7 +270,7 @@ Uses overall violation thresholds without distinguishing between new and modifie
 | `failOnQualityIssues` | Whether to fail the workflow if quality issues exceed thresholds | No | `true` |
 | `check-name` | Name of the check run to create | No | `Code Quality Scan` |
 | `strictNewFiles` | Whether to apply strict rules to new files (any violation fails) | No | `true` |
-| `maxViolationsForModifiedFiles` | Maximum number of violations allowed for modified files before failing | No | `0` |
+| `maxViolationsForModifiedFiles` | Maximum number of violations allowed for modified files before failing (an explicit `0` is honoured) | No | `10` |
 | `maxCriticalViolationsForModifiedFiles` | Maximum number of critical/high violations allowed for modified files before failing | No | `0` |
 | `installSalesforcePlugins` | Whether to install Salesforce-specific ESLint plugins | No | `false` |
 | `nonBlockingSeverities` | Comma-separated severities that are reported but never fail the check (e.g. `low,info`). See [Advisory severities](#advisory-non-blocking-severities) | No | `""` |
